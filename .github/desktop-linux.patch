@@ -15,6 +15,109 @@ index ee657a3..c705b6d 100644
 +  dsh_bin=$resources/../DeepSeek Harness
 +fi
 +ELECTRON_RUN_AS_NODE=1 exec "$dsh_bin" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"
+diff --git a/apps/desktop/scripts/desktop-build-paths.d.mts b/apps/desktop/scripts/desktop-build-paths.d.mts
+new file mode 100644
+index 0000000..17f9264
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-build-paths.d.mts
+@@ -0,0 +1,97 @@
++/** Mutable target directories plus shared download and package caches. */
++export interface DesktopTargetBuildPaths {
++  readonly root: string
++  readonly artifacts: string
++  readonly unsignedArtifacts: string
++  readonly unnotarizedArtifacts: string
++  readonly runtime: string
++  readonly packageSet: string
++  readonly dsh: string
++  readonly dshPnpm: string
++  readonly electron: string
++  readonly packedDsh: string
++  readonly packedVendor: string
++  readonly packedLandlock: string
++  readonly downloads: string
++  readonly pnpmStore: string
++}
++
++/** Supported release target names, including the Linux self-host target. */
++export type DesktopTargetName = 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'
++
++/**
++ * Resolve the fixed build target selected by a packaging environment.
++ * @param env - Packaging environment.
++ * @param hostPlatform - Build-host platform used when no target override exists.
++ * @param hostArch - Build-host architecture used when no target override exists.
++ * @returns Supported Desktop target name.
++ */
++export function resolveDesktopBuildTarget(
++  env?: NodeJS.ProcessEnv,
++  hostPlatform?: NodeJS.Platform,
++  hostArch?: string,
++): DesktopTargetName
++
++/**
++ * Return the mutable preparation and artifact directories owned by one release target.
++ * @param target - Supported Desktop target name.
++ * @param environment - Packaging environment with an optional absolute cache directory.
++ * @returns Target paths plus shared download and package caches.
++ */
++export function desktopTargetBuildPaths(target: DesktopTargetName, environment?: NodeJS.ProcessEnv): DesktopTargetBuildPaths
++
++/**
++ * Return the platform and architecture of the payload one release target prepares.
++ * Windows is prepared as x64 only, so this differs from the build host on an arm64 Windows machine.
++ * @param target - Supported Desktop target name.
++ * @returns Platform and architecture of the prepared payload.
++ */
++export function desktopTargetPlatform(target: 'mac-arm64' | 'mac-x64' | 'win-x64'): {
++  readonly platform: 'darwin' | 'win32'
++  readonly arch: 'arm64' | 'x64'
++}
++export function desktopTargetPlatform(target: 'linux-x64'): {
++  readonly platform: 'linux'
++  readonly arch: 'x64'
++}
++export function desktopTargetPlatform(target: DesktopTargetName): {
++  readonly platform: 'darwin' | 'win32' | 'linux'
++  readonly arch: 'arm64' | 'x64'
++}
++
++/**
++ * Resolve the paths owned by the target selected in a packaging environment.
++ * @param env - Packaging environment.
++ * @param hostPlatform - Build-host platform used when no target override exists.
++ * @param hostArch - Build-host architecture used when no target override exists.
++ * @returns Selected target paths.
++ */
++export function resolveDesktopTargetBuildPaths(
++  env?: NodeJS.ProcessEnv,
++  hostPlatform?: NodeJS.Platform,
++  hostArch?: string,
++): DesktopTargetBuildPaths
++
++/**
++ * Resolve the primary-runtime directory an unpackaged development launch uses.
++ * @param env - Packaging environment.
++ * @param hostPlatform - Build-host platform used when no target override exists.
++ * @param hostArch - Build-host architecture used when no target override exists.
++ * @returns Primary-runtime directory prepared for the selected target.
++ */
++export function developmentRuntimeDirectory(
++  env?: NodeJS.ProcessEnv,
++  hostPlatform?: NodeJS.Platform,
++  hostArch?: string,
++): string
++
++/**
++ * Select the output directory and filename suffix for one packaging mode.
++ * @param paths Target artifact directories.
++ * @param mode Validated packaging mode.
++ * @returns Matching artifact destination and filename marker.
++ */
++export function desktopArtifactOutput(
++  paths: Pick<DesktopTargetBuildPaths, 'artifacts' | 'unsignedArtifacts' | 'unnotarizedArtifacts'>,
++  mode: { unsigned: boolean, skipNotarization: boolean },
++): { directory: string, suffix: string }
 diff --git a/apps/desktop/scripts/desktop-build-paths.mjs b/apps/desktop/scripts/desktop-build-paths.mjs
 index edfd9cd..86077ed 100644
 --- a/apps/desktop/scripts/desktop-build-paths.mjs
@@ -73,6 +176,136 @@ index edfd9cd..86077ed 100644
    })
    return targets[target]
  }
+diff --git a/apps/desktop/scripts/desktop-edgeone.ts b/apps/desktop/scripts/desktop-edgeone.ts
+new file mode 100644
+index 0000000..ee84f39
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-edgeone.ts
+@@ -0,0 +1,69 @@
++/** Submit one production fixed-installer cache purge to EdgeOne. */
++import type { teo } from 'tencentcloud-sdk-nodejs-teo'
++import type { DesktopPackageTargetName } from './package-target.ts'
++import type { DesktopPurgeConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-purge-types.ts'
++import { desktopLatestInstallerFilename, requiredEnvironmentValue, resolveDesktopAutoUpdateEnvironment, resolveDesktopUploadConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
++import { desktopTargetPlatform } from './desktop-build-paths.mjs'
++
++export type { DesktopPurgeConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-purge-types.ts'
++
++/** The single SDK operation needed to submit a purge. */
++export type DesktopPurgeClient = Pick<InstanceType<typeof teo.v20220901.Client>, 'CreatePurgeTask'>
++
++/**
++ * Resolve production purge settings before uploading.
++ * @param env Target dotenv settings, including any credential-launcher replacement.
++ * @param target Fixed installer selected by the operator.
++ * @param publicUrl Uploaded object URL; omitted derives the URL for a cache-only submission.
++ * @returns Validated destination and credentials.
++ */
++export function resolveDesktopPurgeConfig(
++  env: NodeJS.ProcessEnv, target: DesktopPackageTargetName, publicUrl?: string,
++): DesktopPurgeConfig {
++  if (target === 'linux-x64') throw new DesktopPurgeError('desktop purge: linux packages are not published through EdgeOne')
++  if (resolveDesktopAutoUpdateEnvironment(env) !== 'production') throw new DesktopPurgeError('desktop purge: production is required')
++  const { platform, arch } = desktopTargetPlatform(target)
++  const update = resolveDesktopUploadConfig(env, platform, arch)
++  const zoneId = requiredEnvironmentValue(env, 'DOWNLOAD_PROD_EO_ZONE_ID')
++  if (!/^zone-[a-z0-9]+$/u.test(zoneId)) throw new DesktopPurgeError('desktop purge: DOWNLOAD_PROD_EO_ZONE_ID must name one EO zone')
++  return {
++    zoneId, publicUrl: publicUrl ?? `${update.origin}/desktop/${desktopLatestInstallerFilename(target)}`,
++    secretId: requiredEnvironmentValue(env, update.secretIdEnvName), secretKey: requiredEnvironmentValue(env, update.secretKeyEnvName),
++  }
++}
++
++/** A purge submission failure containing only safe CLI diagnostics. */
++export class DesktopPurgeError extends Error {}
++
++function safeField(value: unknown, config: DesktopPurgeConfig): string | undefined {
++  if (typeof value !== 'string' || !/^[\w.-]{1,128}$/u.test(value)
++    || value.includes(config.secretId) || value.includes(config.secretKey)) return undefined
++  return value
++}
++
++/**
++ * Submit once and report the accepted task ID, without querying cache completion.
++ * @param config Validated production destination and credentials.
++ * @param client Optional caller-owned SDK client; omitted lazily creates one with a 30-second request timeout.
++ * @returns Resolves when EO accepts the submission; this does not confirm cache completion.
++ * @throws DesktopPurgeError on rejection or an unconfirmed submission; never retries or changes uploaded bytes.
++ */
++export async function purgeDesktopInstaller(config: DesktopPurgeConfig, client?: DesktopPurgeClient): Promise<void> {
++  let response: Awaited<ReturnType<DesktopPurgeClient['CreatePurgeTask']>>
++  try {
++    client ??= new (await import('tencentcloud-sdk-nodejs-teo')).teo.v20220901.Client({
++      credential: { secretId: config.secretId, secretKey: config.secretKey }, region: '',
++      profile: { httpProfile: { endpoint: 'teo.tencentcloudapi.com', reqTimeout: 30 } },
++    })
++    response = await client.CreatePurgeTask({ ZoneId: config.zoneId, Type: 'purge_url', Targets: [config.publicUrl] })
++  } catch (error) {
++    const code = safeField(typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined, config)
++    throw new DesktopPurgeError(`desktop purge: submission not confirmed (${code ?? 'request failed'}); check EO task history and teo:CreatePurgeTask permission before submitting again.`)
++  }
++  if ((response.FailedList?.length ?? 0) > 0) {
++    throw new DesktopPurgeError('desktop purge: EO rejected the URL; inspect EO before submitting again.')
++  }
++  const jobId = safeField(response.JobId, config)
++  if (!jobId) throw new DesktopPurgeError('desktop purge: EO returned no task ID; check EO task history before submitting again.')
++  process.stdout.write(`desktop purge: submitted ${config.publicUrl}; task ${jobId}. Cache completion is not checked.\n`)
++}
+diff --git a/apps/desktop/scripts/desktop-package-environment.d.mts b/apps/desktop/scripts/desktop-package-environment.d.mts
+new file mode 100644
+index 0000000..12b64c1
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-package-environment.d.mts
+@@ -0,0 +1,49 @@
++/** Select local test defaults or platform release settings without changing the caller's environment. */
++
++/**
++ * Select local macOS test defaults without reading dotenv files or inheriting release settings.
++ * @param environment Parent environment, retained for build tools and networking.
++ * @returns Unsigned build environment with the standard application identifier and no update policy.
++ */
++export function localMacOSPackageEnvironment(environment?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
++
++/**
++ * Select Linux self-host defaults without reading dotenv files or inheriting release settings.
++ * Linux packages carry no code signature and no mandatory-update policy; the auto-update feed
++ * comes from DSH_DESKTOP_LINUX_UPDATE_URL, which this filter deliberately preserves.
++ * @param environment Parent environment, retained for build tools and networking.
++ * @returns Unsigned build environment with the standard application identifier.
++ */
++export function localLinuxPackageEnvironment(environment?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
++
++/**
++ * Read a machine preset when selected, otherwise the target's required dotenv; no ambient release fallback.
++ * PACKAGE_TEST_RELEASE_ID overrides the test preset only; blank retains its configured ID.
++ * PACKAGE_MACOS_ZIP_COMPRESSION_LEVEL overrides the Mac file setting with 3 or 7; an empty value is invalid.
++ * Any defined Mac ZIP override rejects Windows, including an empty value; nonempty Windows overrides reject macOS.
++ * PACKAGE_WINDOWS_COMPRESSION_LEVEL selects 3 or 7 for Windows workflow builds; blank retains the file setting.
++ * @param platform Target platform.
++ * @param environment Parent environment, retained only for unrelated build tools.
++ * @param appRoot Desktop application directory; relative credential paths resolve here.
++ * @param options Unsigned presets and Windows preparation-only presets never read signing credentials.
++ * @returns Isolated environment with file-owned release settings.
++ */
++export function loadDesktopPackageEnvironment(
++  platform: 'win32' | 'darwin',
++  environment?: NodeJS.ProcessEnv,
++  appRoot?: string,
++  options?: { unsigned?: boolean, prepareOnly?: boolean },
++): NodeJS.ProcessEnv
++
++/**
++ * Validate the packaging mode before preparation without invoking a token or Apple's services.
++ * @param environment Selected local defaults or file-owned release settings.
++ * @param target Selected release target.
++ * @param options Explicit packaging mode.
++ * @returns Nothing.
++ */
++export function validateDesktopPackageEnvironment(
++  environment: NodeJS.ProcessEnv,
++  target: { platform: 'win32' | 'darwin' | 'linux', arch: string },
++  options?: { unsigned?: boolean, prepareOnly?: boolean, skipNotarization?: boolean },
++): void
 diff --git a/apps/desktop/scripts/desktop-package-environment.mjs b/apps/desktop/scripts/desktop-package-environment.mjs
 index d301ac4..0bfca34 100644
 --- a/apps/desktop/scripts/desktop-package-environment.mjs
@@ -144,6 +377,298 @@ index da0f06a..176f919 100644
    environment: NodeJS.ProcessEnv = process.env,
  ): Promise<void> {
    const failures = await probeDesktopToolchain(platform, environment)
+diff --git a/apps/desktop/scripts/desktop-upload-plan.ts b/apps/desktop/scripts/desktop-upload-plan.ts
+new file mode 100644
+index 0000000..920d1c2
+--- /dev/null
++++ b/apps/desktop/scripts/desktop-upload-plan.ts
+@@ -0,0 +1,286 @@
++/** Validate packaged Desktop update artifacts before any network upload begins. */
++
++import type { DesktopPackageTargetName } from './package-target.ts'
++import type { DesktopUploadArtifact, DesktopUploadPlan } from '@deepseek-ai/dsh-desktop-publisher/desktop-upload-types.ts'
++import { createHash } from 'node:crypto'
++import { createReadStream } from 'node:fs'
++import { readFile, stat } from 'node:fs/promises'
++import { basename, join, resolve } from 'node:path'
++import { dump, load } from 'js-yaml'
++import {
++  desktopBuildRecordFilename,
++  desktopLatestInstallerFilename,
++  desktopUpdateMetadataFilename,
++  resolveDesktopUploadConfig,
++} from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
++import { desktopTargetBuildPaths } from './desktop-build-paths.mjs'
++import { validateDesktopBuildVersion } from './desktop-build-version.mjs'
++
++export type { DesktopUploadArtifact, DesktopUploadPlan } from '@deepseek-ai/dsh-desktop-publisher/desktop-upload-types.ts'
++
++const APP_ROOT = resolve(import.meta.dirname, '..')
++const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
++const TARGETS = {
++  'mac-arm64': { platform: 'darwin', arch: 'arm64', os: 'mac' },
++  'mac-x64': { platform: 'darwin', arch: 'x64', os: 'mac' },
++  'win-x64': { platform: 'win32', arch: 'x64', os: 'win' },
++} as const satisfies Partial<Record<DesktopPackageTargetName, {
++  readonly platform: NodeJS.Platform
++  readonly arch: string
++  readonly os: string
++}>>
++
++/** Filesystem and environment inputs used to validate one upload. */
++export interface DesktopUploadPlanOptions {
++  /** Publish only the installer at its fixed download URL, replacing the previous object. */
++  readonly latest?: boolean
++  /** Percentage of installations eligible for this publication; absent preserves packaged metadata. */
++  readonly stagingPercentage?: number | undefined
++  readonly environment?: NodeJS.ProcessEnv
++  readonly repositoryRoot?: string
++  readonly appRoot?: string
++  readonly artifactsRoot?: string
++  /** Original product version from a verified retained build; absent reads the checkout manifests. */
++  readonly packagedProductVersion?: string
++  /** Channel marker embedded during packaging when target publication channels are selected independently. */
++  readonly packagedChannel?: 'nightly' | 'stable'
++}
++
++interface UpdateFileInfo {
++  readonly filename: string
++  readonly size: number
++  readonly sha512: string
++}
++
++function object(value: unknown, label: string): Record<string, unknown> {
++  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
++    throw new Error(`desktop upload: ${label} must be an object`)
++  }
++  return value as Record<string, unknown>
++}
++
++function stringField(value: unknown, label: string): string {
++  if (typeof value !== 'string' || value === '') {
++    throw new Error(`desktop upload: ${label} must be a non-empty string`)
++  }
++  return value
++}
++
++function numberField(value: unknown, label: string): number {
++  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
++    throw new Error(`desktop upload: ${label} must be a positive integer`)
++  }
++  return value
++}
++
++async function jsonFile(path: string, label: string): Promise<Record<string, unknown>> {
++  let parsed: unknown
++  try {
++    parsed = JSON.parse(await readFile(path, 'utf8'))
++  }
++  catch (error) {
++    throw new Error(`desktop upload: cannot read ${label} at ${path}: ${error instanceof Error ? error.message : String(error)}`)
++  }
++  return object(parsed, label)
++}
++
++async function manifestVersion(path: string, label: string): Promise<string> {
++  return stringField((await jsonFile(path, label)).version, `${label}.version`)
++}
++
++function updateFileInfo(value: unknown, label: string, expectedFilename: string): UpdateFileInfo {
++  const info = object(value, label)
++  const filename = stringField(info.url ?? info.path, `${label}.url`)
++  if (filename !== basename(filename) || filename !== expectedFilename) {
++    throw new Error(`desktop upload: ${label} must reference ${expectedFilename}, received ${filename}`)
++  }
++  return {
++    filename,
++    size: numberField(info.size, `${label}.size`),
++    sha512: stringField(info.sha512, `${label}.sha512`),
++  }
++}
++
++async function sha512(path: string): Promise<string> {
++  const hash = createHash('sha512')
++  for await (const chunk of createReadStream(path)) hash.update(chunk)
++  return hash.digest('base64')
++}
++
++async function verifyChecksummedArtifact(
++  artifactsRoot: string,
++  info: UpdateFileInfo,
++): Promise<string> {
++  const path = join(artifactsRoot, info.filename)
++  const details = await stat(path).catch(() => undefined)
++  if (details === undefined || !details.isFile()) {
++    throw new Error(`desktop upload: missing artifact ${path}`)
++  }
++  if (details.size !== info.size) {
++    throw new Error(`desktop upload: ${info.filename} size ${details.size} does not match update metadata ${info.size}`)
++  }
++  const actual = await sha512(path)
++  if (actual !== info.sha512) {
++    throw new Error(`desktop upload: ${info.filename} SHA-512 does not match update metadata`)
++  }
++  return path
++}
++
++async function requireArtifact(artifactsRoot: string, filename: string): Promise<string> {
++  const path = join(artifactsRoot, filename)
++  const details = await stat(path).catch(() => undefined)
++  if (details === undefined || !details.isFile() || details.size === 0) {
++    throw new Error(`desktop upload: missing or empty artifact ${path}`)
++  }
++  return path
++}
++
++function uploadArtifact(
++  path: string,
++  keyPrefix: string,
++  contentType: string,
++  channelMetadata = false,
++): DesktopUploadArtifact {
++  const filename = basename(path)
++  return {
++    path,
++    filename,
++    key: `${keyPrefix}/${filename}`,
++    contentType,
++    channelMetadata,
++  }
++}
++
++/**
++ * Validate the completed package record, dsh version, update metadata, hashes, and target files.
++ * @param targetName - Fixed platform and architecture selected by the upload command.
++ * @param options - Optional filesystem roots and environment for tests or release automation.
++ * @returns A fixed installer upload or an update plan with channel metadata ordered last.
++ */
++export async function createDesktopUploadPlan(
++  targetName: DesktopPackageTargetName,
++  options: DesktopUploadPlanOptions = {},
++): Promise<DesktopUploadPlan> {
++  // Linux packages ship through GitHub Releases and the Pages software source, never
++  // through the official upload pipeline; narrowing keeps the publisher types intact.
++  if (targetName === 'linux-x64') {
++    throw new Error('desktop upload: linux-x64 packages are not published through the upload pipeline')
++  }
++  const target = TARGETS[targetName]
++  if (target === undefined) {
++    throw new Error(`desktop upload: unsupported target ${String(targetName)}`)
++  }
++  const environment = options.environment ?? process.env
++  const repositoryRoot = options.repositoryRoot ?? REPOSITORY_ROOT
++  const appRoot = options.appRoot ?? APP_ROOT
++  const artifactsRoot = options.artifactsRoot ?? desktopTargetBuildPaths(targetName).artifacts
++  const dshVersion = options.packagedProductVersion ?? await manifestVersion(join(repositoryRoot, 'package.json'), 'dsh package')
++  const desktopVersion = options.packagedProductVersion ?? await manifestVersion(join(appRoot, 'package.json'), 'desktop package')
++  if (dshVersion !== desktopVersion) {
++    throw new Error(`desktop upload: desktop version ${desktopVersion} does not match current dsh version ${dshVersion}`)
++  }
++
++  const update = resolveDesktopUploadConfig(environment, target.platform, target.arch)
++  const buildRecord = await jsonFile(
++    join(artifactsRoot, desktopBuildRecordFilename(targetName)),
++    `${targetName} package completion record`,
++  )
++  // Packaging wrote the version it published; reading it back keeps release settings out of shell variables.
++  const recordedVersion = stringField(buildRecord.version, `${targetName} package completion record.version`)
++  let buildVersion: string
++  try {
++    buildVersion = validateDesktopBuildVersion(recordedVersion, dshVersion)
++  }
++  catch (error) {
++    throw new Error(`desktop upload: ${targetName} package completion record holds ${recordedVersion}, which is not a build of dsh ${dshVersion}: ${
++      error instanceof Error ? error.message : String(error)}`)
++  }
++  const expectedPackagedChannel = options.packagedChannel ?? update.channel
++  if (buildRecord.schemaVersion !== 1
++    || buildRecord.target !== targetName
++    || (buildRecord.channel ?? 'nightly') !== expectedPackagedChannel
++    || buildRecord.environment !== update.environment
++    || buildRecord.publicUrl !== update.publicUrl) {
++    throw new Error(`desktop upload: ${targetName} package completion record for ${buildVersion} does not match the ${update.environment} update destination`)
++  }
++
++  const metadataFilename = desktopUpdateMetadataFilename(buildVersion, target.platform, expectedPackagedChannel)
++  const targetMetadataFilename = desktopUpdateMetadataFilename(buildVersion, target.platform, update.channel)
++  const metadataPath = join(artifactsRoot, metadataFilename)
++  let metadataValue: unknown
++  try {
++    metadataValue = load(await readFile(metadataPath, 'utf8'))
++  }
++  catch (error) {
++    throw new Error(`desktop upload: cannot read update metadata at ${metadataPath}: ${error instanceof Error ? error.message : String(error)}`)
++  }
++  const metadata = object(metadataValue, metadataFilename)
++  const metadataVersion = stringField(metadata.version, `${metadataFilename}.version`)
++  if (metadataVersion !== buildVersion) {
++    throw new Error(`desktop upload: ${metadataFilename} version ${metadataVersion} does not match published version ${buildVersion}`)
++  }
++  if (!Array.isArray(metadata.files) || metadata.files.length !== 1) {
++    throw new Error(`desktop upload: ${metadataFilename}.files must contain exactly one target update file`)
++  }
++
++  const base = `deepseek-harness-${buildVersion}-${target.os}-${target.arch}`
++  const updaterExtension = target.platform === 'darwin' ? 'zip' : 'exe'
++  const updaterInfo = updateFileInfo(metadata.files[0], `${metadataFilename}.files[0]`, `${base}.${updaterExtension}`)
++  const updaterPath = await verifyChecksummedArtifact(artifactsRoot, updaterInfo)
++  const artifacts: DesktopUploadArtifact[] = []
++  const binaryPrefix = update.binaryKeyPrefix
++  let installerArtifact: DesktopUploadArtifact
++
++  if (target.platform === 'darwin') {
++    const dmgPath = await requireArtifact(artifactsRoot, `${base}.dmg`)
++    const blockmapPath = await requireArtifact(artifactsRoot, `${base}.zip.blockmap`)
++    installerArtifact = uploadArtifact(dmgPath, binaryPrefix, 'application/x-apple-diskimage')
++    artifacts.push(
++      installerArtifact,
++      uploadArtifact(updaterPath, binaryPrefix, 'application/zip'),
++      uploadArtifact(blockmapPath, binaryPrefix, 'application/octet-stream'),
++    )
++  }
++  else {
++    const blockmapPath = await requireArtifact(artifactsRoot, `${base}.exe.blockmap`)
++    installerArtifact = uploadArtifact(
++      updaterPath,
++      binaryPrefix,
++      'application/vnd.microsoft.portable-executable',
++    )
++    artifacts.push(installerArtifact)
++    artifacts.push(uploadArtifact(blockmapPath, binaryPrefix, 'application/octet-stream'))
++  }
++
++  const payloadUrl = `${update.origin}/${binaryPrefix}/${updaterInfo.filename}`
++  const published = {
++    ...metadata,
++    ...(options.stagingPercentage === undefined ? {} : { stagingPercentage: options.stagingPercentage }),
++    files: [{ ...object(metadata.files[0], `${metadataFilename}.files[0]`), url: payloadUrl }],
++    ...(metadata.path === undefined ? {} : { path: payloadUrl }),
++  }
++  const channelArtifact: DesktopUploadArtifact = {
++    path: metadataPath,
++    filename: targetMetadataFilename,
++    key: `${update.keyPrefix}/${targetMetadataFilename}`,
++    contentType: 'application/yaml',
++    channelMetadata: true,
++    contents: dump(published),
++  }
++  artifacts.push(channelArtifact)
++  const latestFilename = desktopLatestInstallerFilename(targetName)
++  const latestKey = `desktop/${latestFilename}`
++  return {
++    environment: update.environment,
++    target: targetName,
++    version: buildVersion,
++    publicUrl: options.latest ? `${update.origin}/${latestKey}` : update.publicUrl,
++    bucket: update.bucket,
++    secretIdEnvName: update.secretIdEnvName,
++    secretKeyEnvName: update.secretKeyEnvName,
++    artifacts: options.latest ? [{ ...installerArtifact, filename: latestFilename, key: latestKey,
++      contentDisposition: `attachment; filename="${installerArtifact.filename}"` }] : artifacts,
++    ...typeof buildRecord.commit === 'string' ? { commit: buildRecord.commit } : {},
++    ...typeof buildRecord.dirty === 'boolean' ? { dirty: buildRecord.dirty } : {},
++  }
++}
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
 index 3478a30..8c47e4c 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
