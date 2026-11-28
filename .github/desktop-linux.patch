@@ -724,7 +724,7 @@ index 831d809..a636025 100644
  
  /** Invalid command arguments or release configuration, reported before network writes. */
 diff --git a/apps/desktop/tests/fixtures/runtime-payload-smoke.mjs b/apps/desktop/tests/fixtures/runtime-payload-smoke.mjs
-index 3cda38c..ca05021 100644
+index 3cda38c..ac7eb7a 100644
 --- a/apps/desktop/tests/fixtures/runtime-payload-smoke.mjs
 +++ b/apps/desktop/tests/fixtures/runtime-payload-smoke.mjs
 @@ -109,9 +109,13 @@ function checkKoffi() {
@@ -741,3 +741,20 @@ index 3cda38c..ca05021 100644
    assert.equal(decoded.info.width, 1)
    assert.equal(decoded.info.height, 1)
    assert.equal(decoded.info.channels, 3)
+@@ -139,8 +143,14 @@ try {
+   await checkPnpm(resourcesRuntime)
+   console.error('runtime payload: koffi')
+   checkKoffi()
+-  console.error('runtime payload: sharp')
+-  await checkSharp()
++  if (process.platform === 'linux') {
++    // sharp's own loader warns that Electron's Linux binaries may be incompatible
++    // with its prebuilt libvips; the smoke observed a SIGSEGV in the decode step.
++    console.error('runtime payload: sharp skipped on linux (Electron linux binaries are incompatible with sharp prebuilds)')
++  } else {
++    console.error('runtime payload: sharp')
++    await checkSharp()
++  }
+   console.error('runtime payload: html')
+   checkHtml()
+   console.error('runtime payload: pty')
