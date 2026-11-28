@@ -310,7 +310,7 @@ index 78af293..ce493d5 100644
    await preparePrimaryRuntime()
    await launchElectron()
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
-index 3478a30..8c47e4c 100644
+index 3478a30..40959d9 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
 +++ b/apps/desktop/scripts/electron-builder-config.mjs
 @@ -39,6 +39,51 @@ import {
@@ -397,13 +397,16 @@ index 3478a30..8c47e4c 100644
    if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
    // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
    // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
-@@ -259,8 +311,13 @@ export function createElectronBuilderConfig(
+@@ -259,8 +311,16 @@ export function createElectronBuilderConfig(
        target: ['nsis'],
      },
      linux: {
 +      icon: fileURLToPath(new URL('../resources/icon.png', import.meta.url)),
        category: 'Development',
 -      target: ['AppImage'],
++      // electron-builder derives the Linux executable name from the scoped package name
++      // (@deepseek-ai/dsh-desktop), which its path sanitizer rejects; pin the product name.
++      executableName: 'DeepSeek Harness',
 +      // deb/rpm wrap the same payload for system-package distribution; AppImage is the
 +      // only target whose artifact electron-updater can replace in place.
 +      target: resolveLinuxPackageTargets(env),
