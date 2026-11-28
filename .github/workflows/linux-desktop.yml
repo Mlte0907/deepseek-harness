@@ -133,8 +133,17 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/desktop
+          cat > "$RUNNER_TEMP/rpm-config.json" <<'JSON'
+          {
+            "productName": "deepseek-harness",
+            "executableName": "DeepSeek Harness",
+            "category": "Development",
+            "maintainer": "DeepSeek Harness packaging <dsh-pkg@localhost>",
+            "icon": "resources/icon.png"
+          }
+          JSON
           pnpm exec electron-builder --linux rpm --x64 \
-            --config '{"productName":"deepseek-harness","executableName":"DeepSeek Harness","category":"Development","maintainer":"DeepSeek Harness packaging <dsh-pkg@localhost>","icon":"resources/icon.png"}' \
+            --config "$RUNNER_TEMP/rpm-config.json" \
             --config.directories.output=.desktop-build/targets/linux-x64/unsigned-artifacts \
             --prepackaged .desktop-build/targets/linux-x64/unsigned-artifacts/linux-unpacked \
             --publish never
