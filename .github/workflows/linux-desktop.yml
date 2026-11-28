@@ -133,19 +133,11 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/desktop
-          cat > "$RUNNER_TEMP/rpm-config.json" <<'JSON'
-          {
-            "productName": "deepseek-harness",
-            "executableName": "DeepSeek Harness",
-            "linux": {
-              "category": "Development",
-              "maintainer": "DeepSeek Harness packaging <dsh-pkg@localhost>",
-              "target": ["rpm"]
-            }
-          }
-          JSON
+          # 与上游 mac --prepackaged 模式一致：完整配置 + extraMetadata 覆盖包名
+          # （electron-builder 26 的 linux 选项无 packageName 字段，rpmbuild 拒绝空格包名）。
           pnpm exec electron-builder --linux rpm --x64 \
-            --config "$RUNNER_TEMP/rpm-config.json" \
+            --config electron-builder.config.mjs \
+            -c.extraMetadata.productName=deepseek-harness \
             --config.directories.output=.desktop-build/targets/linux-x64/unsigned-artifacts \
             --prepackaged .desktop-build/targets/linux-x64/unsigned-artifacts/linux-unpacked \
             --publish never
