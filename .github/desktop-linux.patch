@@ -16,10 +16,18 @@ index ee657a3..c705b6d 100644
 +fi
 +ELECTRON_RUN_AS_NODE=1 exec "$dsh_bin" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"
 diff --git a/apps/desktop/package.json b/apps/desktop/package.json
-index ef7d6e2..c026faa 100644
+index ef7d6e2..d0d430d 100644
 --- a/apps/desktop/package.json
 +++ b/apps/desktop/package.json
-@@ -40,6 +40,9 @@
+@@ -4,6 +4,7 @@
+   "version": "0.2.3-alpha.3",
+   "private": true,
+   "license": "MIT",
++  "homepage": "https://github.com/deepseek-ai/deepseek-harness",
+   "author": {
+     "name": "Hangzhou DeepSeek Artificial Intelligence Co., Ltd."
+   },
+@@ -40,6 +41,9 @@
      "package:win:x64": "tsx scripts/package-target.ts win-x64",
      "package:win:x64:unsigned": "tsx scripts/package-target.ts win-x64 --unsigned",
      "package:win:x64:dir": "tsx scripts/package-target.ts win-x64 --dir",
