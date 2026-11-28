@@ -248,10 +248,103 @@ index 3478a30..8c47e4c 100644
      nsis: {
        uninstallDisplayName: '${productName}',
 diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
-index b0a8e7f..4aa0f6c 100644
+index b0a8e7f..f79cb8f 100644
 --- a/apps/desktop/scripts/package-target.ts
 +++ b/apps/desktop/scripts/package-target.ts
-@@ -478,7 +478,10 @@ export async function packageTarget(
+@@ -10,7 +10,7 @@ import {
+ } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { desktopArtifactOutput, desktopTargetBuildPaths } from './desktop-build-paths.mjs'
+ import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
+-import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
++import { loadDesktopPackageEnvironment, localLinuxPackageEnvironment, localMacOSPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+ import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
+ import { withWindowsSigningStage } from './windows-signing-stage.mjs'
+ import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
+@@ -48,14 +48,14 @@ const DESKTOP_UPLOAD_CREDENTIAL_ENV_NAMES = new Set([
+ const AUTOMATIC_BUILD_VERSION = 'auto'
+ 
+ /** Fixed platform and architecture identifiers exposed by package scripts. */
+-export type DesktopPackageTargetName = 'mac-arm64' | 'mac-x64' | 'win-x64'
++export type DesktopPackageTargetName = 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'
+ 
+ /** One supported release target and its electron-builder selectors. */
+ export interface DesktopPackageTarget {
+   readonly name: DesktopPackageTargetName
+-  readonly platform: 'darwin' | 'win32'
++  readonly platform: 'darwin' | 'win32' | 'linux'
+   readonly arch: 'arm64' | 'x64'
+-  readonly builderPlatform: '--mac' | '--win'
++  readonly builderPlatform: '--mac' | '--win' | '--linux'
+   readonly builderArch: '--arm64' | '--x64'
+ }
+ 
+@@ -81,6 +81,13 @@ const TARGETS: Record<DesktopPackageTargetName, DesktopPackageTarget> = {
+     builderPlatform: '--win',
+     builderArch: '--x64',
+   },
++  'linux-x64': {
++    name: 'linux-x64',
++    platform: 'linux',
++    arch: 'x64',
++    builderPlatform: '--linux',
++    builderArch: '--x64',
++  },
+ }
+ 
+ /**
+@@ -181,6 +188,9 @@ export function resolveDesktopPackageTarget(
+   if (target.platform === 'win32' && (hostPlatform !== 'win32' || hostArch !== 'x64')) {
+     throw new Error('desktop package: win-x64 requires a Windows x64 build host')
+   }
++  if (target.platform === 'linux' && (hostPlatform !== 'linux' || hostArch !== 'x64')) {
++    throw new Error('desktop package: linux-x64 requires a Linux x64 build host')
++  }
+   if (target.platform === 'darwin' && hostPlatform !== 'darwin') {
+     throw new Error(`desktop package: ${name} requires a macOS build host`)
+   }
+@@ -344,11 +354,13 @@ async function main(): Promise<void> {
+   if (invocation.skipNotarization) {
+     process.stdout.write('desktop package: skipping notarization and stapling; internal debugging only, not qualified for distribution or update publishing\n')
+   }
+-  const environment = target.platform === 'darwin' && invocation.unsigned
+-    ? localMacOSPackageEnvironment()
+-    : loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
+-      unsigned: invocation.unsigned, prepareOnly: invocation.prepareOnly,
+-    })
++  const environment = target.platform === 'linux'
++    ? localLinuxPackageEnvironment()
++    : target.platform === 'darwin' && invocation.unsigned
++      ? localMacOSPackageEnvironment()
++      : loadDesktopPackageEnvironment(target.platform, process.env, APP_ROOT, {
++        unsigned: invocation.unsigned, prepareOnly: invocation.prepareOnly,
++      })
+   const productVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
+   // Release settings come from the selected configuration files, so the version this run publishes is an
+   // argument; the environment variable below only carries it to the child processes that build.
+@@ -387,7 +399,8 @@ async function main(): Promise<void> {
+         ? packageTarget(invocation, environment, run)
+         : withMacOSSigningKeychain(environment, signingEnvironment => packageTarget(invocation, signingEnvironment, run)), secrets)
+     } else {
+-      await packagingStep(run.directory, 'windows-package', () => packageTarget(invocation, environment, run), secrets)
++      await packagingStep(run.directory, target.platform === 'win32' ? 'windows-package' : 'linux-package',
++        () => packageTarget(invocation, environment, run), secrets)
+     }
+     success = true
+   } catch (error) {
+@@ -405,6 +418,12 @@ async function main(): Promise<void> {
+     const filename = `deepseek-harness-${buildVersion}-mac-${target.arch}${output.suffix}.dmg`
+     console.log(`DMG: ${join(output.directory, filename)}`)
+   }
++  if (success && target.platform === 'linux' && !invocation.directory && !invocation.prepareOnly) {
++    const paths = desktopTargetBuildPaths(target.name, environment)
++    const output = desktopArtifactOutput(paths, invocation)
++    const filename = `deepseek-harness-${buildVersion}-linux-${target.arch}${output.suffix}.AppImage`
++    console.log(`APPIMAGE: ${join(output.directory, filename)}`)
++  }
+ }
+ 
+ /**
+@@ -478,7 +497,10 @@ export async function packageTarget(
          { cwd: APP_ROOT, env: electronBuilderEnv, timeoutMs: 60_000 })
      })
    }
@@ -312,20 +405,26 @@ index 4e33853..da613d2 100644
      encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
    }).trim()
 diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
-index 6c3c12c..ed349ed 100644
+index 6c3c12c..8c03c47 100644
 --- a/apps/desktop/scripts/smoke-packaged-runtime.ts
 +++ b/apps/desktop/scripts/smoke-packaged-runtime.ts
-@@ -11,11 +11,15 @@ const paths = resolveDesktopTargetBuildPaths()
+@@ -10,12 +10,19 @@ import { resolveDesktopPackageTarget } from './package-target.ts'
+ const paths = resolveDesktopTargetBuildPaths()
  const { values } = parseArgs({ options: { unsigned: { type: 'boolean', default: false }, 'skip-notarization': { type: 'boolean', default: false } }, allowPositionals: false })
  const target = resolveDesktopBuildTarget()
- const windows = target === 'win-x64'
-+const linux = target === 'linux-x64'
+-const windows = target === 'win-x64'
++// String comparisons keep the target checks independent of how downstream
++// packaging patches widen the resolved target union.
++const targetName = String(target)
++const windows = targetName === 'win-x64'
++const linux = targetName === 'linux-x64'
  const artifacts = desktopArtifactOutput(paths, { unsigned: values.unsigned, skipNotarization: values['skip-notarization'] }).directory
  const application = windows ? join(artifacts, 'win-unpacked')
-+  : linux ? join(artifacts, 'linux-unpacked')
-   : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
+-  : join(artifacts, target === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
 -const resources = join(application, windows ? 'resources' : 'Resources')
 -const executable = windows ? join(application, 'DeepSeek Harness.exe') : join(application, 'MacOS', 'DeepSeek Harness')
++  : linux ? join(artifacts, 'linux-unpacked')
++  : join(artifacts, targetName === 'mac-arm64' ? 'mac-arm64' : 'mac', 'DeepSeek Harness.app', 'Contents')
 +const resources = join(application, windows || linux ? 'resources' : 'Resources')
 +const executable = windows ? join(application, 'DeepSeek Harness.exe')
 +  : linux ? join(application, 'DeepSeek Harness')
