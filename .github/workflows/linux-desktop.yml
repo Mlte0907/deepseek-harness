@@ -133,10 +133,10 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/desktop
-          pnpm exec electron-builder --linux --x64 --rpm \
+          pnpm exec electron-builder --linux rpm --x64 \
             --config '{"productName":"deepseek-harness","executableName":"DeepSeek Harness","category":"Development","maintainer":"DeepSeek Harness packaging <dsh-pkg@localhost>","icon":"resources/icon.png"}' \
+            --config.directories.output=.desktop-build/targets/linux-x64/unsigned-artifacts \
             --prepackaged .desktop-build/targets/linux-x64/unsigned-artifacts/linux-unpacked \
-            --output .desktop-build/targets/linux-x64/unsigned-artifacts \
             --publish never
 
       - name: 准备更新元数据（nightly/stable 双通道）
