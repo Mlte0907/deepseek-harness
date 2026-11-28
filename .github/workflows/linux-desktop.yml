@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       formats:
-        description: 'Linux 包格式（定时构建恒为全部三种；此处仅覆盖手动触发）'
+        description: 'Linux 包格式（rpm 由 prepackaged 二遍产出；定时构建恒为 AppImage,deb,rpm）'
         type: choice
         default: 'AppImage,deb,rpm'
         options:
@@ -117,15 +117,27 @@ jobs:
         env:
           DSH_DESKTOP_LINUX_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download
           DSH_DESKTOP_UPDATE_CHANNEL: nightly
-          # 定时构建没有 inputs：恒产出全部三种格式，安装器随时可用，无需临时重打。
-          DSH_DESKTOP_LINUX_TARGETS: ${{ inputs.formats || 'AppImage,deb,rpm' }}
+          # 主打包出 AppImage + deb；rpm 由下方 prepackaged 第二遍产出
+          # （electron-builder 26 的 linux.rpm 无 packageName 选项，rpmbuild 拒绝
+          #   productName 中的空格，故 rpm 需无空格 productName 单独打包）。
+          DSH_DESKTOP_LINUX_TARGETS: ${{ inputs.formats || 'AppImage,deb' }}
         run: |
           set -euo pipefail
-          if ! grep -q AppImage <<< "${DSH_DESKTOP_LINUX_TARGETS}"; then
-            echo "::warning::未包含 AppImage：产物将没有应用内升级能力，且缺少更新元数据"
-          fi
+          # 主打包恒剔除 rpm：rpmbuild 拒绝空格包名，rpm 由第二遍 prepackaged 产出。
+          DSH_DESKTOP_LINUX_TARGETS=$(tr ',' '\n' <<< "${DSH_DESKTOP_LINUX_TARGETS}" | grep -vx 'rpm' | paste -sd, -)
           pnpm --dir apps/desktop run package:linux:x64 --unsigned \
             --build-version "${{ steps.tag.outputs.version }}"
+
+      - name: 打包 RPM（复用 linux-unpacked，无空包包名）
+        if: steps.state.outputs.skip == 'false' && contains(inputs.formats || 'AppImage,deb,rpm', 'rpm')
+        run: |
+          set -euo pipefail
+          cd apps/desktop
+          pnpm exec electron-builder --linux --x64 --rpm \
+            --config '{"productName":"deepseek-harness","executableName":"DeepSeek Harness","category":"Development","maintainer":"DeepSeek Harness packaging <dsh-pkg@localhost>","icon":"resources/icon.png"}' \
+            --prepackaged .desktop-build/targets/linux-x64/unsigned-artifacts/linux-unpacked \
+            --output .desktop-build/targets/linux-x64/unsigned-artifacts \
+            --publish never
 
       - name: 准备更新元数据（nightly/stable 双通道）
         if: steps.state.outputs.skip == 'false'
