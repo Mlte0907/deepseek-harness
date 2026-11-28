@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG=$(git ls-remote --tags --refs "https://github.com/${UPSTREAM_REPOSITORY}.git" \
-            'dsh-v*' | awk -F' refs/tags/' '{print $2}' | sort -V | tail -1)
+            'dsh-v*' | awk '{print $2}' | sed 's|refs/tags/||' | sort -V | tail -1)
           if [ -z "$TAG" ]; then
             echo "::error::上游还没有 dsh-v* tag"
             exit 1
