@@ -248,7 +248,7 @@ index 3478a30..8c47e4c 100644
      nsis: {
        uninstallDisplayName: '${productName}',
 diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
-index b0a8e7f..f79cb8f 100644
+index b0a8e7f..6469c65 100644
 --- a/apps/desktop/scripts/package-target.ts
 +++ b/apps/desktop/scripts/package-target.ts
 @@ -10,7 +10,7 @@ import {
@@ -292,7 +292,16 @@ index b0a8e7f..f79cb8f 100644
  }
  
  /**
-@@ -181,6 +188,9 @@ export function resolveDesktopPackageTarget(
+@@ -146,6 +153,8 @@ function writeReleaseRecord(
+   }
+   const buildVersion = resolveDesktopBuildVersion(environment, dshVersion)
+   const packaged = resolveDesktopBuildCommit(environment)
++  // Linux packages publish through GitHub Releases, not the official update buckets.
++  if (target.platform === 'linux') return
+   const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
+   const recordPath = join(artifactsRoot, desktopBuildRecordFilename(target.name))
+   const temporaryPath = `${recordPath}.tmp`
+@@ -181,6 +190,9 @@ export function resolveDesktopPackageTarget(
    if (target.platform === 'win32' && (hostPlatform !== 'win32' || hostArch !== 'x64')) {
      throw new Error('desktop package: win-x64 requires a Windows x64 build host')
    }
@@ -302,7 +311,22 @@ index b0a8e7f..f79cb8f 100644
    if (target.platform === 'darwin' && hostPlatform !== 'darwin') {
      throw new Error(`desktop package: ${name} requires a macOS build host`)
    }
-@@ -344,11 +354,13 @@ async function main(): Promise<void> {
+@@ -328,9 +340,13 @@ async function resolveRequestedBuildVersion(
+   const requested = invocation.requestedBuildVersion
+   if (requested === undefined) return productVersion
+   if (requested !== AUTOMATIC_BUILD_VERSION) return validateDesktopBuildVersion(requested, productVersion)
++  if (invocation.target.platform === 'linux') {
++    throw new Error('desktop package: --build-version auto requires an official upload target; pass an explicit --build-version')
++  }
+   const paths = desktopTargetBuildPaths(invocation.target.name, environment)
+   return suggestDesktopBuildVersion({
+-    productVersion, target: invocation.target.name,
++    // The linux target is excluded above; the remaining names are the official upload targets.
++    productVersion, target: invocation.target.name as Exclude<DesktopPackageTargetName, 'linux-x64'>,
+     // Machine presets own packaging, not upload credentials; local auto numbering uses existing artifacts.
+     environment: environment.DSH_PACKAGING_PRESET === undefined ? environment : {},
+     // Unsigned builds land beside the signed output, so numbering has to read the directory this run writes.
+@@ -344,11 +360,13 @@ async function main(): Promise<void> {
    if (invocation.skipNotarization) {
      process.stdout.write('desktop package: skipping notarization and stapling; internal debugging only, not qualified for distribution or update publishing\n')
    }
@@ -321,7 +345,7 @@ index b0a8e7f..f79cb8f 100644
    const productVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
    // Release settings come from the selected configuration files, so the version this run publishes is an
    // argument; the environment variable below only carries it to the child processes that build.
-@@ -387,7 +399,8 @@ async function main(): Promise<void> {
+@@ -387,7 +405,8 @@ async function main(): Promise<void> {
          ? packageTarget(invocation, environment, run)
          : withMacOSSigningKeychain(environment, signingEnvironment => packageTarget(invocation, signingEnvironment, run)), secrets)
      } else {
@@ -331,7 +355,7 @@ index b0a8e7f..f79cb8f 100644
      }
      success = true
    } catch (error) {
-@@ -405,6 +418,12 @@ async function main(): Promise<void> {
+@@ -405,6 +424,12 @@ async function main(): Promise<void> {
      const filename = `deepseek-harness-${buildVersion}-mac-${target.arch}${output.suffix}.dmg`
      console.log(`DMG: ${join(output.directory, filename)}`)
    }
@@ -344,7 +368,7 @@ index b0a8e7f..f79cb8f 100644
  }
  
  /**
-@@ -478,7 +497,10 @@ export async function packageTarget(
+@@ -478,7 +503,10 @@ export async function packageTarget(
          { cwd: APP_ROOT, env: electronBuilderEnv, timeoutMs: 60_000 })
      })
    }
