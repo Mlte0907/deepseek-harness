@@ -137,9 +137,11 @@ jobs:
           {
             "productName": "deepseek-harness",
             "executableName": "DeepSeek Harness",
-            "category": "Development",
-            "maintainer": "DeepSeek Harness packaging <dsh-pkg@localhost>",
-            "icon": "resources/icon.png"
+            "linux": {
+              "category": "Development",
+              "maintainer": "DeepSeek Harness packaging <dsh-pkg@localhost>",
+              "target": ["rpm"]
+            }
           }
           JSON
           pnpm exec electron-builder --linux rpm --x64 \
