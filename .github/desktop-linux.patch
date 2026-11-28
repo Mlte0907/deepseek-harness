@@ -318,7 +318,7 @@ index 78af293..ce493d5 100644
    await preparePrimaryRuntime()
    await launchElectron()
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
-index 3478a30..40959d9 100644
+index 3478a30..b141176 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
 +++ b/apps/desktop/scripts/electron-builder-config.mjs
 @@ -39,6 +39,51 @@ import {
@@ -405,7 +405,7 @@ index 3478a30..40959d9 100644
    if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
    // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
    // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
-@@ -259,8 +311,16 @@ export function createElectronBuilderConfig(
+@@ -259,8 +311,18 @@ export function createElectronBuilderConfig(
        target: ['nsis'],
      },
      linux: {
@@ -420,6 +420,8 @@ index 3478a30..40959d9 100644
 +      target: resolveLinuxPackageTargets(env),
 +      // fpm requires a maintainer with an email for deb and rpm packages.
 +      maintainer: 'DeepSeek Harness packaging <dsh-pkg@localhost>',
++      // rpmbuild rejects spaces in the package/spec name; the deb build is space-tolerant.
++      rpm: { packageName: 'deepseek-harness' },
      },
      nsis: {
        uninstallDisplayName: '${productName}',
