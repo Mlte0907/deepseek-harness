@@ -272,6 +272,29 @@ index 00e5920..920d1c2 100644
    const target = TARGETS[targetName]
    if (target === undefined) {
      throw new Error(`desktop upload: unsupported target ${String(targetName)}`)
+diff --git a/apps/desktop/scripts/dev.ts b/apps/desktop/scripts/dev.ts
+index 78af293..ce493d5 100644
+--- a/apps/desktop/scripts/dev.ts
++++ b/apps/desktop/scripts/dev.ts
+@@ -132,13 +132,17 @@ async function main(): Promise<void> {
+       { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).trim(),
+     pnpmVersion,
+   }
++  const developmentTarget = resolveDesktopBuildTarget()
++  if (developmentTarget === 'linux-x64') {
++    throw new Error('desktop development: linux development launches are not supported; run the packaged application instead')
++  }
+   prepareDevelopmentProject({
+     projectDir: join(DEVELOPMENT_ROOT, 'project'),
+     cliDir: join(REPOSITORY_ROOT, 'apps', 'cli'),
+     hostDir: join(REPOSITORY_ROOT, 'apps', 'desktop-host'),
+     dependencyDir: join(REPOSITORY_ROOT, 'node_modules', '.pnpm', 'node_modules'),
+     release,
+-    target: resolveDesktopBuildTarget(),
++    target: developmentTarget,
+   })
+   await preparePrimaryRuntime()
+   await launchElectron()
 diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
 index 3478a30..8c47e4c 100644
 --- a/apps/desktop/scripts/electron-builder-config.mjs
@@ -376,7 +399,7 @@ index 3478a30..8c47e4c 100644
      nsis: {
        uninstallDisplayName: '${productName}',
 diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
-index b0a8e7f..f79cb8f 100644
+index b0a8e7f..da54e37 100644
 --- a/apps/desktop/scripts/package-target.ts
 +++ b/apps/desktop/scripts/package-target.ts
 @@ -10,7 +10,7 @@ import {
@@ -388,25 +411,37 @@ index b0a8e7f..f79cb8f 100644
  import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
  import { withWindowsSigningStage } from './windows-signing-stage.mjs'
  import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
-@@ -48,14 +48,14 @@ const DESKTOP_UPLOAD_CREDENTIAL_ENV_NAMES = new Set([
+@@ -48,15 +48,25 @@ const DESKTOP_UPLOAD_CREDENTIAL_ENV_NAMES = new Set([
  const AUTOMATIC_BUILD_VERSION = 'auto'
  
  /** Fixed platform and architecture identifiers exposed by package scripts. */
 -export type DesktopPackageTargetName = 'mac-arm64' | 'mac-x64' | 'win-x64'
 +export type DesktopPackageTargetName = 'mac-arm64' | 'mac-x64' | 'win-x64' | 'linux-x64'
  
- /** One supported release target and its electron-builder selectors. */
- export interface DesktopPackageTarget {
-   readonly name: DesktopPackageTargetName
--  readonly platform: 'darwin' | 'win32'
-+  readonly platform: 'darwin' | 'win32' | 'linux'
+-/** One supported release target and its electron-builder selectors. */
+-export interface DesktopPackageTarget {
+-  readonly name: DesktopPackageTargetName
++/**
++ * One supported release target and its electron-builder selectors. The official upload
++ * targets and the Linux self-host target form a discriminated union, so a platform
++ * check narrows the whole selector set — Linux never flows into official upload typing.
++ */
++export type DesktopPackageTarget = {
++  readonly name: Exclude<DesktopPackageTargetName, 'linux-x64'>
+   readonly platform: 'darwin' | 'win32'
    readonly arch: 'arm64' | 'x64'
--  readonly builderPlatform: '--mac' | '--win'
-+  readonly builderPlatform: '--mac' | '--win' | '--linux'
+   readonly builderPlatform: '--mac' | '--win'
    readonly builderArch: '--arm64' | '--x64'
++} | {
++  readonly name: 'linux-x64'
++  readonly platform: 'linux'
++  readonly arch: 'x64'
++  readonly builderPlatform: '--linux'
++  readonly builderArch: '--x64'
  }
  
-@@ -81,6 +81,13 @@ const TARGETS: Record<DesktopPackageTargetName, DesktopPackageTarget> = {
+ const TARGETS: Record<DesktopPackageTargetName, DesktopPackageTarget> = {
+@@ -81,6 +91,13 @@ const TARGETS: Record<DesktopPackageTargetName, DesktopPackageTarget> = {
      builderPlatform: '--win',
      builderArch: '--x64',
    },
@@ -420,7 +455,16 @@ index b0a8e7f..f79cb8f 100644
  }
  
  /**
-@@ -181,6 +188,9 @@ export function resolveDesktopPackageTarget(
+@@ -146,6 +163,8 @@ function writeReleaseRecord(
+   }
+   const buildVersion = resolveDesktopBuildVersion(environment, dshVersion)
+   const packaged = resolveDesktopBuildCommit(environment)
++  // Linux packages publish through GitHub Releases, not the official update buckets.
++  if (target.platform === 'linux') return
+   const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
+   const recordPath = join(artifactsRoot, desktopBuildRecordFilename(target.name))
+   const temporaryPath = `${recordPath}.tmp`
+@@ -181,6 +200,9 @@ export function resolveDesktopPackageTarget(
    if (target.platform === 'win32' && (hostPlatform !== 'win32' || hostArch !== 'x64')) {
      throw new Error('desktop package: win-x64 requires a Windows x64 build host')
    }
@@ -430,7 +474,19 @@ index b0a8e7f..f79cb8f 100644
    if (target.platform === 'darwin' && hostPlatform !== 'darwin') {
      throw new Error(`desktop package: ${name} requires a macOS build host`)
    }
-@@ -344,11 +354,13 @@ async function main(): Promise<void> {
+@@ -328,6 +350,11 @@ async function resolveRequestedBuildVersion(
+   const requested = invocation.requestedBuildVersion
+   if (requested === undefined) return productVersion
+   if (requested !== AUTOMATIC_BUILD_VERSION) return validateDesktopBuildVersion(requested, productVersion)
++  // Automatic numbering reads the official upload buckets; Linux packaging always
++  // passes an explicit version, so the linux target never reaches the suggester.
++  if (invocation.target.platform === 'linux') {
++    throw new Error('desktop package: --build-version auto requires an official upload target; pass an explicit --build-version')
++  }
+   const paths = desktopTargetBuildPaths(invocation.target.name, environment)
+   return suggestDesktopBuildVersion({
+     productVersion, target: invocation.target.name,
+@@ -344,11 +371,13 @@ async function main(): Promise<void> {
    if (invocation.skipNotarization) {
      process.stdout.write('desktop package: skipping notarization and stapling; internal debugging only, not qualified for distribution or update publishing\n')
    }
@@ -449,7 +505,7 @@ index b0a8e7f..f79cb8f 100644
    const productVersion = packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')
    // Release settings come from the selected configuration files, so the version this run publishes is an
    // argument; the environment variable below only carries it to the child processes that build.
-@@ -387,7 +399,8 @@ async function main(): Promise<void> {
+@@ -387,7 +416,8 @@ async function main(): Promise<void> {
          ? packageTarget(invocation, environment, run)
          : withMacOSSigningKeychain(environment, signingEnvironment => packageTarget(invocation, signingEnvironment, run)), secrets)
      } else {
@@ -459,7 +515,7 @@ index b0a8e7f..f79cb8f 100644
      }
      success = true
    } catch (error) {
-@@ -405,6 +418,12 @@ async function main(): Promise<void> {
+@@ -405,6 +435,12 @@ async function main(): Promise<void> {
      const filename = `deepseek-harness-${buildVersion}-mac-${target.arch}${output.suffix}.dmg`
      console.log(`DMG: ${join(output.directory, filename)}`)
    }
@@ -472,7 +528,21 @@ index b0a8e7f..f79cb8f 100644
  }
  
  /**
-@@ -478,7 +497,10 @@ export async function packageTarget(
+@@ -427,8 +463,11 @@ export async function packageTarget(
+   const packConcurrency = mac?.packConcurrency ?? resolveWindowsPackageSettings(environment).packConcurrency
+   const packArguments = ['--concurrency', String(packConcurrency)]
+   const buildPaths = desktopTargetBuildPaths(target.name, environment)
+-  const releaseRecordPath = join(buildPaths.artifacts, desktopBuildRecordFilename(target.name))
+-  if (!invocation.prepareOnly && !invocation.unsigned && !invocation.skipNotarization) {
++  // Linux builds are always unsigned, so they never carry a release record; narrowing
++  // keeps the publisher-facing filename typed for the official targets only.
++  const releaseRecordPath = target.platform === 'linux' ? undefined
++    : join(buildPaths.artifacts, desktopBuildRecordFilename(target.name))
++  if (releaseRecordPath !== undefined && !invocation.prepareOnly && !invocation.unsigned && !invocation.skipNotarization) {
+     rmSync(releaseRecordPath, { force: true })
+     rmSync(`${releaseRecordPath}.tmp`, { force: true })
+   }
+@@ -478,7 +517,10 @@ export async function packageTarget(
          { cwd: APP_ROOT, env: electronBuilderEnv, timeoutMs: 60_000 })
      })
    }
@@ -532,6 +602,53 @@ index 4e33853..da613d2 100644
    return execFileSync(executable, ['-p', 'process.versions.node'], {
      encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
    }).trim()
+diff --git a/apps/desktop/scripts/retain-desktop-ci.ts b/apps/desktop/scripts/retain-desktop-ci.ts
+index d26e6a0..278f7ef 100644
+--- a/apps/desktop/scripts/retain-desktop-ci.ts
++++ b/apps/desktop/scripts/retain-desktop-ci.ts
+@@ -1,7 +1,7 @@
+ /** Retain completed CI packages for later manual publication. */
+ import { appendFile, readFile } from 'node:fs/promises'
+ import { join, resolve } from 'node:path'
+-import { desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
++import { desktopTargetBuildPaths, resolveDesktopBuildTarget, type DesktopTargetName } from './desktop-build-paths.mjs'
+ import { desktopReleasesRoot } from '@deepseek-ai/dsh-desktop-publisher/desktop-releases-root.ts'
+ import { desktopBuildRecordFilename, desktopUpdateMetadataFilename, resolveDesktopUpdateChannel } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+ import { loadDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+@@ -18,13 +18,23 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
+   return value
+ }
+ 
++function resolveOfficialRetentionTarget(env: NodeJS.ProcessEnv): Exclude<DesktopTargetName, 'linux-x64'> {
++  const target = resolveDesktopBuildTarget(env)
++  // Linux packages ship through GitHub Releases and the Pages software source; the
++  // desktop CI retention pipeline only archives official upload targets.
++  if (target === 'linux-x64') {
++    throw new Error('desktop retention: linux-x64 packages are not published through desktop CI retention')
++  }
++  return target
++}
++
+ /**
+  * Resolve the original machine's unique label before expensive packaging work.
+  * @param env Machine identity, target and administrator-owned runner mapping.
+  * @returns The exact label used by the later GitHub archival job.
+  */
+ export function resolveDesktopRetentionRunner(env: NodeJS.ProcessEnv): string {
+-  const target = resolveDesktopBuildTarget(env)
++  const target = resolveOfficialRetentionTarget(env)
+   const routes = desktopPublishRunnersSchema.parse(JSON.parse(required(env, 'DESKTOP_PUBLISH_RUNNERS')))
+   const route = routes[required(env, 'RUNNER_NAME')]
+   if (!route || !route.target.includes(target)
+@@ -41,7 +51,7 @@ export function resolveDesktopRetentionRunner(env: NodeJS.ProcessEnv): string {
+  * @returns Retained directory, including explicitly qualified debugging packages.
+  */
+ export async function retainDesktopCi(env: NodeJS.ProcessEnv, appRoot = resolve(import.meta.dirname, '..')): Promise<string> {
+-  const target = resolveDesktopBuildTarget(env)
++  const target = resolveOfficialRetentionTarget(env)
+   const runnerLabel = resolveDesktopRetentionRunner(env)
+   const windows = target === 'win-x64'
+   const platform = windows ? 'win32' : 'darwin'
 diff --git a/apps/desktop/scripts/smoke-packaged-runtime.ts b/apps/desktop/scripts/smoke-packaged-runtime.ts
 index 6c3c12c..8c03c47 100644
 --- a/apps/desktop/scripts/smoke-packaged-runtime.ts
@@ -560,3 +677,23 @@ index 6c3c12c..8c03c47 100644
  const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
    resolveDesktopPackageTarget(target))
  if (windows && !values.unsigned) await verifyWindowsCode(application)
+diff --git a/apps/desktop/scripts/upload-target.ts b/apps/desktop/scripts/upload-target.ts
+index 831d809..a636025 100644
+--- a/apps/desktop/scripts/upload-target.ts
++++ b/apps/desktop/scripts/upload-target.ts
+@@ -14,11 +14,13 @@ import { DesktopPurgeError, purgeDesktopInstaller, resolveDesktopPurgeConfig } f
+ 
+ const SUPPORTED_TARGETS = new Set<DesktopPackageTargetName>(['mac-arm64', 'mac-x64', 'win-x64'])
+ 
+-function targetName(value: string): DesktopPackageTargetName {
++// The upload pipeline serves the official targets only; linux-x64 ships through
++// GitHub Releases and the Pages software source instead.
++function targetName(value: string): Exclude<DesktopPackageTargetName, 'linux-x64'> {
+   if (!SUPPORTED_TARGETS.has(value as DesktopPackageTargetName)) {
+     throw new DesktopUploadUsageError(`desktop upload: unsupported target ${JSON.stringify(value)}; expected ${[...SUPPORTED_TARGETS].join(', ')}`)
+   }
+-  return value as DesktopPackageTargetName
++  return value as Exclude<DesktopPackageTargetName, 'linux-x64'>
+ }
+ 
+ /** Invalid command arguments or release configuration, reported before network writes. */
