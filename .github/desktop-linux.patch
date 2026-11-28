@@ -413,7 +413,7 @@ index 3478a30..8c47e4c 100644
      nsis: {
        uninstallDisplayName: '${productName}',
 diff --git a/apps/desktop/scripts/package-target.ts b/apps/desktop/scripts/package-target.ts
-index b0a8e7f..da54e37 100644
+index b0a8e7f..f0fd599 100644
 --- a/apps/desktop/scripts/package-target.ts
 +++ b/apps/desktop/scripts/package-target.ts
 @@ -10,7 +10,7 @@ import {
@@ -568,6 +568,18 @@ index b0a8e7f..da54e37 100644
    if (target.platform === 'darwin' || target.platform === 'win32') await execute(['run', 'build:native', '--arch', target.arch], buildEnv)
    let preparationFailure: { error: unknown } | undefined
    const executePreparation = async (args: readonly string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<void> => {
+@@ -488,7 +530,10 @@ export async function packageTarget(
+   }
+   const pack = async (): Promise<void> => {
+     await executePreparation([
+-      ...(invocation.unsigned
++      // Linux builds carry official branding (build:official), so they pack through the
++      // release pipeline even though they stay unsigned; local-branded builds use the
++      // local packer against the local build record.
++      ...(invocation.unsigned && target.platform !== 'linux'
+         ? ['exec', 'tsx', 'apps/desktop/scripts/pack-local-packages.ts']
+         : ['run', 'release:pack', '--family', 'dsh']),
+       '--out', buildPaths.packedDsh, ...packArguments,
 diff --git a/apps/desktop/scripts/prepare-cli.ts b/apps/desktop/scripts/prepare-cli.ts
 index d2b9e14..ad60996 100644
 --- a/apps/desktop/scripts/prepare-cli.ts
