@@ -197,6 +197,7 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
+              --target master \
               --title "DeepSeek Harness Desktop (Linux) ${{ steps.tag.outputs.version }}" \
               --notes "自动跟进上游 ${TAG} 构建的 Linux 包。AppImage 支持应用内点升级；deb/rpm 是安装器，走系统包管理器安装/升级（软件源见仓库 Pages：apt/dnf 一条命令升级）。更新源：本仓库 releases/latest/download。"
           fi
