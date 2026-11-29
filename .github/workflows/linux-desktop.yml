@@ -217,14 +217,16 @@ jobs:
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
+          REPO_ROOT="$PWD"
           ART=apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts
           SITE="$RUNNER_TEMP/site"
           PAGES_URL="https://${{ github.repository_owner }}.github.io/${GITHUB_REPOSITORY#*/}"
           SITE_BUILT=false
           mkdir -p "$SITE/apt/dists/stable/main/binary-amd64" "$SITE/rpm"
           shopt -s nullglob
-          DEBS=("$ART"/*.deb)
-          RPMS=("$ART"/*.rpm)
+          # 后续会 cd 进 $SITE/$SITE/apt，必须用绝对路径记住产物位置。
+          DEBS=("$REPO_ROOT/$ART"/*.deb)
+          RPMS=("$REPO_ROOT/$ART"/*.rpm)
 
           # ── APT 源（需要 GPG 私钥 Secret；缺失则跳过，releases 下载方式不受影响）──
           if [ ${#DEBS[@]} -gt 0 ] && [ -n "$APT_GPG_PRIVATE_KEY" ]; then
