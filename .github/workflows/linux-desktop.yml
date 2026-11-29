@@ -146,7 +146,7 @@ jobs:
           pnpm exec electron-builder --linux rpm --x64 \
             --config electron-builder.config.mjs \
             -c.productName=deepseek-harness \
-            --config.directories.output=.desktop-build/targets/linux-x64/unsigned-artifacts \
+            --config.directories.output="$RUNNER_TEMP/rpm-out" \
             --prepackaged .desktop-build/targets/linux-x64/unsigned-artifacts/linux-unpacked \
             --publish never
 
@@ -174,6 +174,10 @@ jobs:
           # 双通道 nightly/stable 内容相同（同一构建）；源已是目标名时不自我复制。
           if [ "$SRC" != nightly-linux.yml ]; then cp "$SRC" nightly-linux.yml; fi
           if [ "$SRC" != stable-linux.yml ]; then cp "$SRC" stable-linux.yml; fi
+          # rpm 由 prepackaged 第二遍输出到独立目录；产物收进产物目录供发布与软件源使用。
+          if [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/rpm-out" ]; then
+            cp "$RUNNER_TEMP/rpm-out"/*.rpm . 2>/dev/null || true
+          fi
 
       - name: 发布到 fork releases（更新源 + 分发下载）
         if: steps.state.outputs.skip == 'false'
