@@ -157,7 +157,10 @@ jobs:
           cd apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts
           # electron-builder 生成的元数据名随 channel 变化（latest-linux.yml 或 nightly-linux.yml）；
           # 仅 AppImage 目标会生成元数据，纯 deb/rpm 构建跳过此步。
-          SRC=$(ls latest-linux.yml nightly-linux.yml 2>/dev/null | head -1 || true)
+          SRC=
+          for candidate in latest-linux.yml nightly-linux.yml; do
+            if [ -f "$candidate" ]; then SRC="$candidate"; break; fi
+          done
           if [ -z "$SRC" ]; then
             if grep -q AppImage <<< "${{ inputs.formats || 'AppImage,deb,rpm' }}"; then
               echo "::error::electron-builder 未生成 Linux 更新元数据 yml"
@@ -168,8 +171,9 @@ jobs:
             exit 0
           fi
           echo "元数据源文件：$SRC"
-          cp "$SRC" nightly-linux.yml
-          cp "$SRC" stable-linux.yml
+          # 双通道 nightly/stable 内容相同（同一构建）；源已是目标名时不自我复制。
+          if [ "$SRC" != nightly-linux.yml ]; then cp "$SRC" nightly-linux.yml; fi
+          if [ "$SRC" != stable-linux.yml ]; then cp "$SRC" stable-linux.yml; fi
 
       - name: 发布到 fork releases（更新源 + 分发下载）
         if: steps.state.outputs.skip == 'false'
